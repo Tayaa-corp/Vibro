@@ -1,0 +1,92 @@
+name: Detect changes
+description: >-
+  Dit quelles parties du dépôt contrôler. Une partie est à contrôler si elle existe déjà dans le
+  dépôt ET si le run a été lancé à la main ou si ses fichiers ont bougé. Le code (ingestion/,
+  orchestration/, transform/, infra/, tests/) arrive avec l'ADR 0001 : chaque partie s'allume
+  d'elle-même au premier commit qui la crée. Demande un checkout préalable.
+
+outputs:
+  python:
+    description: pyproject.toml présent et code Python touché
+    value: ${{ steps.plan.outputs.python }}
+  unit:
+    description: tests/unit présent et code Python touché
+    value: ${{ steps.plan.outputs.unit }}
+  dbt:
+    description: transform/dbt_project.yml présent et transform/ touché
+    value: ${{ steps.plan.outputs.dbt }}
+  e2e:
+    description: tests/e2e présent et code Python ou dbt touché
+    value: ${{ steps.plan.outputs.e2e }}
+  infra:
+    description: infra/ présent et touché
+    value: ${{ steps.plan.outputs.infra }}
+  docs:
+    description: mkdocs.yml présent et doc touchée
+    value: ${{ steps.plan.outputs.docs }}
+  workflows:
+    description: .github/ touché
+    value: ${{ steps.plan.outputs.workflows }}
+
+runs:
+  using: composite
+  steps:
+    # Sur une PR : fichiers de la PR, lus par l'API. Sur un push de branche : fichiers modifiés
+    # depuis la base commune avec main. Sur un push de main : fichiers du push.
+    - id: filter
+      if: github.event_name != 'workflow_dispatch'
+      uses: dorny/paths-filter@v4
+      with:
+        filters: |
+          ci: &ci
+            - '.github/workflows/lint.yml'
+            - '.github/workflows/tests.yml'
+            - '.github/actions/**'
+          deps: &deps
+            - 'pyproject.toml'
+            - 'uv.lock'
+            - '.python-version'
+          python:
+            - *ci
+            - *deps
+            - 'ingestion/**'
+            - 'orchestration/**'
+            - 'tests/**'
+            # Les tests d'adaptateur lisent les vrais fichiers du client.
+            - 'data/**'
+          dbt:
+            - *ci
+            - *deps
+            - 'transform/**'
+          infra:
+            - *ci
+            - 'infra/**'
+          docs:
+            - *ci
+            - 'docs/**'
+            - 'mkdocs.yml'
+            - 'requirements-docs.txt'
+          workflows:
+            - '.github/**'
+
+    - id: plan
+      shell: bash
+      env:
+        ALL: ${{ github.event_name == 'workflow_dispatch' }}
+        PYTHON: ${{ steps.filter.outputs.python }}
+        DBT: ${{ steps.filter.outputs.dbt }}
+        INFRA: ${{ steps.filter.outputs.infra }}
+        DOCS: ${{ steps.filter.outputs.docs }}
+        WORKFLOWS: ${{ steps.filter.outputs.workflows }}
+      run: |
+        set -euo pipefail
+        want() { [ "$ALL" = true ] || [ "$1" = true ]; }
+        out() { echo "$1=$2" | tee -a "$GITHUB_OUTPUT"; }
+
+        if want "$PYTHON" && [ -f pyproject.toml ]; then out python true; else out python false; fi
+        if want "$PYTHON" && [ -f pyproject.toml ] && [ -d tests/unit ]; then out unit true; else out unit false; fi
+        if want "$DBT" && [ -f pyproject.toml ] && [ -f transform/dbt_project.yml ]; then out dbt true; else out dbt false; fi
+        if { want "$PYTHON" || want "$DBT"; } && [ -f pyproject.toml ] && [ -d tests/e2e ]; then out e2e true; else out e2e false; fi
+        if want "$INFRA" && [ -d infra ]; then out infra true; else out infra false; fi
+        if want "$DOCS" && [ -f mkdocs.yml ]; then out docs true; else out docs false; fi
+        if want "$WORKFLOWS"; then out workflows true; else out workflows false; fi

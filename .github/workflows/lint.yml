@@ -1,0 +1,196 @@
+name: Lint
+
+# Lint et typecheck, à chaque push sur n'importe quelle branche, et à la main (onglet Actions, ou
+# `gh workflow run lint.yml --ref <branche>`). Pas sur l'événement PR : le statut s'attache au
+# commit poussé, il s'affiche donc déjà sur la PR qui le porte. Le relancer à l'ouverture de la PR
+# doublerait les minutes sans rien apprendre de plus.
+#
+# Les tests tournent à part, sur une PR vers main seulement : voir tests.yml. Deux fichiers et non
+# un : dans un fichier commun, chaque run afficherait aussi les jobs de l'autre famille comme
+# « sautés », et un « Lint OK » sauté sur le run de la PR pourrait masquer un « Lint OK » en échec
+# sur le run du push.
+#
+# Protection de main : exiger le contrôle « Lint OK » (et « Tests OK » de tests.yml). Renommer
+# l'un d'eux bloque les merges tant que la règle n'est pas mise à jour en même temps.
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Un nouveau push sur une branche annule le run précédent de cette branche. Sur main, chaque merge
+# va au bout : annuler son run laisserait le commit sans statut.
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  changes:
+    name: Parties touchées
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.detect.outputs.python }}
+      dbt: ${{ steps.detect.outputs.dbt }}
+      infra: ${{ steps.detect.outputs.infra }}
+      docs: ${{ steps.detect.outputs.docs }}
+      workflows: ${{ steps.detect.outputs.workflows }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: detect
+        uses: ./.github/actions/detect-changes
+
+  python:
+    name: Python · lint et typecheck
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-python-uv
+
+      - name: Format
+        run: uv run ruff format --check --diff
+
+      # Les erreurs s'affichent en annotations sur les lignes concernées.
+      - name: Lint
+        run: uv run ruff check --output-format=github
+
+      # Cibles et rigueur dans [tool.mypy] de pyproject.toml (--strict sur ingestion/).
+      - name: Typecheck
+        run: uv run mypy
+
+  dbt:
+    name: dbt · lint et compilation
+    needs: changes
+    if: needs.changes.outputs.dbt == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      DBT_PROJECT_DIR: transform
+      DBT_PROFILES_DIR: transform
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-python-uv
+        with:
+          dbt-deps: 'true'
+
+      # Dialecte et templater dans transform/.sqlfluff.
+      - name: Lint SQL
+        run: uv run sqlfluff lint transform --format github-annotation-native
+
+      # Le typecheck de dbt : ref() et source() résolus, YAML valide, tests rattachés à des
+      # modèles qui existent. Aucune connexion à ClickHouse.
+      - name: Parse
+        run: uv run dbt parse
+
+  infra:
+    name: Infra · lint et validation
+    needs: changes
+    if: needs.changes.outputs.infra == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up OpenTofu
+        if: hashFiles('infra/tofu/**/*.tf') != ''
+        uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_wrapper: false
+
+      # Providers téléchargés par `tofu init`, gardés tant que les lockfiles ne bougent pas.
+      - name: Cache providers
+        if: hashFiles('infra/tofu/**/*.tf') != ''
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/tofu-plugins
+          key: tofu-plugins-${{ runner.os }}-${{ hashFiles('infra/tofu/**/.terraform.lock.hcl') }}
+          restore-keys: tofu-plugins-${{ runner.os }}-
+
+      - name: Format
+        if: hashFiles('infra/tofu/**/*.tf') != ''
+        run: tofu fmt -check -recursive -diff infra/tofu
+
+      # Sans backend : ni état ni identifiants. Valide chaque dossier qui contient du .tf.
+      - name: Validate
+        if: hashFiles('infra/tofu/**/*.tf') != ''
+        env:
+          TF_PLUGIN_CACHE_DIR: ${{ runner.temp }}/tofu-plugins
+        run: |
+          set -euo pipefail
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
+          find infra/tofu -name '*.tf' -not -path '*/.terraform/*' -exec dirname {} \; | sort -u |
+            while read -r dir; do
+              echo "::group::$dir"
+              tofu -chdir="$dir" init -backend=false -input=false
+              tofu -chdir="$dir" validate
+              echo "::endgroup::"
+            done
+
+      - name: Set up uv
+        if: hashFiles('infra/ansible/**/*.yml', 'infra/ansible/**/*.yaml') != ''
+        uses: astral-sh/setup-uv@v10
+
+      # Version épinglée ici plutôt que dans pyproject.toml : ce job n'installe pas
+      # l'environnement Python du projet (Dagster, dbt), inutile pour lui.
+      - name: Ansible lint
+        if: hashFiles('infra/ansible/**/*.yml', 'infra/ansible/**/*.yaml') != ''
+        working-directory: infra/ansible
+        run: uvx ansible-lint@26.11.1
+
+  docs:
+    name: Docs · build strict
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Historique complet : git-revision-date-localized avertit sur un clone superficiel, et
+      # --strict fait échouer le build au moindre avertissement.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+          cache-dependency-glob: requirements-docs.txt
+
+      # Même build que pages.yml, mais avant le merge : un lien cassé se voit sur la branche au
+      # lieu de casser la publication depuis main.
+      - name: Build
+        run: uv run --no-project --with-requirements requirements-docs.txt mkdocs build --strict
+
+  workflows:
+    name: Workflows · actionlint
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: actionlint
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color
+
+  lint-ok:
+    # Nom exigé par la protection de main.
+    name: Lint OK
+    needs: [changes, python, dbt, infra, docs, workflows]
+    # `always()` : il doit tourner, et échouer, quand un job dont il dépend a échoué ou a été
+    # annulé. Sans lui il serait sauté, et un contrôle sauté compte comme réussi.
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Chaque contrôle a réussi ou n'avait rien à contrôler
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' > /dev/null

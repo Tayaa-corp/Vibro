@@ -1,0 +1,37 @@
+name: Setup Python (uv)
+description: >-
+  Python et l'environnement du projet (pyproject.toml + uv.lock à la racine), restauré du cache
+  tant que uv.lock ne change pas. `uv sync --locked` échoue si uv.lock n'est plus à jour avec
+  pyproject.toml : une dépendance ajoutée sans relancer `uv lock` se voit ici, pas en production.
+
+inputs:
+  dbt-deps:
+    description: Installer aussi les paquets dbt de transform/ (`dbt deps`), restaurés du cache
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v10
+      with:
+        enable-cache: true
+        cache-dependency-glob: uv.lock
+
+    - shell: bash
+      run: uv sync --locked
+
+    # Clé = package-lock.yml, que dbt écrit à chaque `dbt deps` : un dbt_packages restauré
+    # correspond exactement aux versions verrouillées.
+    - id: dbt-packages
+      if: >-
+        inputs.dbt-deps == 'true' &&
+        hashFiles('transform/packages.yml', 'transform/dependencies.yml') != ''
+      uses: actions/cache@v6
+      with:
+        path: transform/dbt_packages
+        key: dbt-packages-${{ runner.os }}-${{ hashFiles('transform/package-lock.yml') }}
+
+    - if: steps.dbt-packages.outcome == 'success' && steps.dbt-packages.outputs.cache-hit != 'true'
+      shell: bash
+      run: uv run dbt deps --project-dir transform
