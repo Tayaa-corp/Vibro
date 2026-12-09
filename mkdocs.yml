@@ -26,6 +26,7 @@ nav:
   - Développement:
       - 40-dev/installation.md
       - 40-dev/utilisation.md
+      - 40-dev/integration-continue.md
   - IA (proposition):
       - 50-ia-propal/index.md
       - 50-ia-propal/architecture.md

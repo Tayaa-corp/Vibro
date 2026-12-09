@@ -1,0 +1,115 @@
+name: Tests
+
+# Tests unitaires Python et E2E du pipeline, seulement sur une PR vers main, et à la main (onglet
+# Actions, ou `gh workflow run tests.yml --ref <branche>`). Le lint et le typecheck tournent à
+# chaque push : voir lint.yml.
+#
+# Une PR en brouillon ne lance rien : les tests partent au passage en « ready for review », puis
+# à chaque push sur la PR. Un contrôle sauté compte comme réussi, mais un brouillon ne se merge pas.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Un nouveau push sur la PR annule le run précédent de cette PR.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Parties touchées
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Sur une PR, paths-filter lit la liste des fichiers par l'API.
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      unit: ${{ steps.detect.outputs.unit }}
+      e2e: ${{ steps.detect.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: detect
+        uses: ./.github/actions/detect-changes
+
+  unit:
+    name: Python · tests unitaires
+    needs: changes
+    if: needs.changes.outputs.unit == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-python-uv
+
+      # Sans base ni réseau : parsing des adaptateurs sur les vrais fichiers de data/, règles de
+      # rejet en quarantaine, idempotence d'un retraitement.
+      - name: Unit tests
+        run: uv run pytest tests/unit
+
+  e2e:
+    name: Pipeline · E2E
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # ClickHouse jetable, détruit avec le runner. Identifiants du conteneur, pas des secrets :
+    # aucun secret réel n'entre dans la CI.
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:25.8
+        env:
+          CLICKHOUSE_DB: vibro_test
+          CLICKHOUSE_USER: ci
+          CLICKHOUSE_PASSWORD: ci
+          # Le test de cloisonnement crée rôles, utilisateurs et row policies.
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+        ports:
+          - 8123:8123
+          - 9000:9000
+        options: >-
+          --ulimit nofile=262144:262144
+          --health-cmd "clickhouse-client --user ci --password ci --query 'SELECT 1'"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      CLICKHOUSE_HOST: localhost
+      CLICKHOUSE_PORT: 8123
+      CLICKHOUSE_USER: ci
+      CLICKHOUSE_PASSWORD: ci
+      CLICKHOUSE_DATABASE: vibro_test
+      DBT_PROJECT_DIR: transform
+      DBT_PROFILES_DIR: transform
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-python-uv
+        with:
+          dbt-deps: 'true'
+
+      # La nuit type en miniature, sur l'échantillon de data/ : ingestion vers bronze, `dbt build`
+      # (modèles, tests unitaires et tests de données dbt), puis contrôles du gold publié et du
+      # cloisonnement : le magasin A ne lit rien du magasin B, aucun agrégat sous 5 magasins.
+      - name: E2E tests
+        run: uv run pytest tests/e2e
+
+  tests-ok:
+    # Nom exigé par la protection de main.
+    name: Tests OK
+    needs: [changes, unit, e2e]
+    # `always()` : il doit tourner, et échouer, quand un job dont il dépend a échoué ou a été
+    # annulé. Sans lui il serait sauté, et un contrôle sauté compte comme réussi.
+    if: always() && github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Chaque suite a réussi ou n'avait rien à tester
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' > /dev/null
