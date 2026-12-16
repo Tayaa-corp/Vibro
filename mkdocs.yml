@@ -22,6 +22,7 @@ nav:
   - Besoins:
       - 10-besoins/expression-de-besoin-client.md
       - 10-besoins/cas-utilisation.md
+      - 10-besoins/personas-et-parcours.md
   - Architecture:
       - 30-architecture/architecture-cible.md
       - 30-architecture/ingestion.md
