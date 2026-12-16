@@ -30,6 +30,8 @@ nav:
   - Développement:
       - 40-dev/installation.md
       - 40-dev/utilisation.md
+  - Compte rendu:
+      - CR/compte_rendu_point_hebdo_09_12_2026.md
 
 theme:
   name: material
