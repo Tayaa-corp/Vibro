@@ -1,0 +1,20 @@
+version: 2
+models:
+  - name: ventes_lignes
+    description: Une ligne d'article par ticket, même schéma pour toutes les caisses.
+    columns:
+      - {name: magasin_id, data_tests: [not_null]}
+      - {name: date_metier, data_tests: [not_null]}
+      - {name: ticket_id, data_tests: [not_null]}
+      - {name: montant_ttc, data_tests: [not_null]}
+      - name: moyen_paiement
+        data_tests:
+          - accepted_values: {arguments: {values: [carte_bancaire, especes, cheque, titre_restaurant, inconnu]}}
+  - name: ventes_ecartees
+    description: Lignes rejetées, remplacées ou en double, avec la raison.
+  - name: ventes_controle
+    description: Équilibre lues = écrites + doublons + remplacées + illisibles, par magasin et par jour.
+  - name: stock_releves
+    description: Stock théorique par magasin, produit et relevé.
+    columns:
+      - {name: code_source, data_tests: [not_null]}

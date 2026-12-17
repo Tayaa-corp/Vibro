@@ -1,0 +1,13 @@
+version: 2
+sources:
+  - name: bronze
+    schema: bronze
+    tables:
+      - name: livraisons
+      - name: lignes_illisibles
+      - name: ventes_alphacaisse_7
+      - name: ventes_alphacaisse_5
+      - name: ventes_betapos
+      - name: ventes_gammasoft
+      - name: ventes_local_marche
+      - name: stock
