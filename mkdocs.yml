@@ -27,6 +27,7 @@ nav:
       - 30-architecture/architecture-cible.md
       - 30-architecture/ingestion.md
       - 30-architecture/obligations.md
+      - 30-architecture/couts-et-empreinte.md
   - Développement:
       - 40-dev/installation.md
       - 40-dev/utilisation.md
