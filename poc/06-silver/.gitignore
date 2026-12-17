@@ -1,0 +1,7 @@
+__pycache__/
+.pytest_cache/
+transform/target/
+transform/logs/
+transform/.user.yml
+resultats/
+.env

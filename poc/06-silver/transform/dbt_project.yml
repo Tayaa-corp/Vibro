@@ -1,0 +1,22 @@
+name: vibro_silver
+version: "0.1"
+profile: vibro
+model-paths: [models]
+seed-paths: [seeds]
+macro-paths: [macros]
+test-paths: [tests]
+flags:
+  send_anonymous_usage_stats: false
+models:
+  vibro_silver:
+    staging:
+      +materialized: view
+      +schema: staging
+    silver:
+      +materialized: table
+      +schema: silver
+      +engine: MergeTree()
+seeds:
+  vibro_silver:
+    +schema: staging
+    +column_types: {code: String}
