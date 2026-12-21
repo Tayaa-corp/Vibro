@@ -1,0 +1,69 @@
+# Maquette du POC 5. Aucun port publié : tout se passe dans le réseau du projet.
+name: vibro-poc5
+
+services:
+  s3:
+    image: versity/versitygw:v1.12.0
+    environment:
+      ROOT_ACCESS_KEY: ${S3_ROOT_ACCESS}
+      ROOT_SECRET_KEY: ${S3_ROOT_SECRET}
+      VGW_PORT: ":7070"
+      VGW_BACKEND: posix
+      VGW_BACKEND_ARG: /data
+      VGW_IAM_DIR: /iam
+      VGW_VERSIONING_DIR: /versions
+    volumes: [s3-data:/data, s3-iam:/iam, s3-versions:/versions]
+    cpus: 1
+    mem_limit: 400m
+    memswap_limit: 400m
+
+  sftpgo:
+    image: drakkan/sftpgo:v2.8.0
+    depends_on: [s3]
+    environment:
+      SFTPGO_DATA_PROVIDER__CREATE_DEFAULT_ADMIN: "true"
+      SFTPGO_DEFAULT_ADMIN_USERNAME: admin
+      SFTPGO_DEFAULT_ADMIN_PASSWORD: ${SFTPGO_ADMIN_PASSWORD}
+      # Clé SSH seulement, comme décrit dans docs/30-architecture/ingestion.md
+      SFTPGO_SFTPD__PASSWORD_AUTHENTICATION: "false"
+      SFTPGO_SFTPD__KEYBOARD_INTERACTIVE_AUTHENTICATION: "false"
+      # Aucune commande SSH : ni empreinte à distance, ni scp
+      SFTPGO_SFTPD__ENABLED_SSH_COMMANDS: ""
+      # Tous les magasins de la maquette partagent une adresse IP.
+      # En production, garder une limite par adresse.
+      SFTPGO_COMMON__MAX_PER_HOST_CONNECTIONS: "0"
+      SFTPGO_COMMON__MAX_TOTAL_CONNECTIONS: ${CONNEXIONS_MAX:-0}
+      # Le ramasse-miettes de Go double sinon la mémoire utile.
+      GOMEMLIMIT: ${GOMEMLIMIT:-off}
+    volumes: [sftpgo-home:/var/lib/sftpgo]
+    cpus: 2
+    mem_limit: ${SFTPGO_MEM:-800m}
+    memswap_limit: ${SFTPGO_MEM:-800m}
+
+  client:
+    build: { context: ., dockerfile: client.Dockerfile }
+    depends_on: [s3, sftpgo]
+    environment:
+      S3_ENDPOINT: http://s3:7070
+      S3_ROOT_ACCESS: ${S3_ROOT_ACCESS}
+      S3_ROOT_SECRET: ${S3_ROOT_SECRET}
+      S3_GW_SECRET: ${S3_GW_SECRET}
+      SFTPGO_URL: http://sftpgo:8080
+      SFTPGO_ADMIN_PASSWORD: ${SFTPGO_ADMIN_PASSWORD}
+    volumes:
+      - .:/poc
+      - ../../data:/echantillon:ro
+      - cles:/cles
+    working_dir: /poc
+    command: sleep infinity
+    init: true
+    cpus: 1.5
+    mem_limit: 500m
+    memswap_limit: 500m
+
+volumes:
+  s3-data:
+  s3-iam:
+  s3-versions:
+  sftpgo-home:
+  cles:
