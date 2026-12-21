@@ -1,0 +1,48 @@
+# Maquette du POC 3. Aucun port publié : tout passe par le réseau interne.
+name: vibro-poc03
+
+services:
+  certificats:
+    build: .
+    image: vibro-poc03-tests
+    volumes: [".:/poc:ro", "tls:/tls"]
+    command: python -m passerelle.certificats /tls
+
+  depot:
+    image: drakkan/sftpgo:v2.7.6-alpine
+    depends_on:
+      certificats: {condition: service_completed_successfully}
+    environment:
+      SFTPGO_DATA_PROVIDER__CREATE_DEFAULT_ADMIN: "true"
+      SFTPGO_DEFAULT_ADMIN_USERNAME: admin
+      SFTPGO_DEFAULT_ADMIN_PASSWORD: ${ADMIN:?lancez ./lancer.sh}
+      SFTPGO_COMMON__UPLOAD_MODE: "1"          # un envoi coupé ne laisse aucun fichier partiel
+      SFTPGO_SFTPD__HOST_KEYS: /var/lib/sftpgo/id_ed25519      # une seule clé d'hôte : celle que les magasins enregistrent
+      SFTPGO_COMMON__DEFENDER__ENABLED: "false"
+      SFTPGO_HTTPD__BINDINGS__0__PORT: "8443"
+      SFTPGO_HTTPD__BINDINGS__0__ENABLE_HTTPS: "true"
+      SFTPGO_HTTPD__BINDINGS__0__CERTIFICATE_FILE: /tls/depot.pem
+      SFTPGO_HTTPD__BINDINGS__0__CERTIFICATE_KEY_FILE: /tls/depot.key
+    volumes: ["landing:/srv/sftpgo", "etat:/var/lib/sftpgo", "tls:/tls:ro"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--no-check-certificate", "-O", "/dev/null", "https://localhost:8443/healthz"]
+      interval: 2s
+      retries: 30
+
+  tests:
+    image: vibro-poc03-tests
+    depends_on:
+      depot: {condition: service_healthy}
+    environment:
+      ADMIN: ${ADMIN}
+      VIBRO_DATA: /data
+    volumes:
+      - .:/poc:ro
+      - ../../data:/data:ro
+      - landing:/landing
+      - etat:/sftpgo:ro
+      - tls:/tls:ro
+      - ./resultats:/resultats
+    command: pytest -p no:cacheprovider -v tests
+
+volumes: {landing: , etat: , tls: }

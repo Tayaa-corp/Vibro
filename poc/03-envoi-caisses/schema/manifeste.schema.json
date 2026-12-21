@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Manifeste de livraison Vibro",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["magasin", "flux", "date_metier", "schema_version", "fichier", "nb_tickets", "nb_lignes", "ca_ttc", "sha256", "connecteur"],
+  "properties": {
+    "magasin": {"type": "string", "minLength": 1, "description": "Code du magasin chez l'éditeur"},
+    "flux": {"enum": ["ventes", "stock"]},
+    "date_metier": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Jour des ventes, pas jour de l'envoi"},
+    "schema_version": {"type": "string", "pattern": "^[a-z]+-\\d+\\.\\d+$", "description": "Format et version, par exemple alphacaisse-7.1"},
+    "fichier": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"},
+    "nb_tickets": {"type": "integer", "minimum": 0, "description": "Identifiants de ticket distincts dans le fichier"},
+    "nb_lignes": {"type": "integer", "minimum": 0, "description": "Lignes de vente du fichier, doublons compris"},
+    "ca_ttc": {"type": "string", "pattern": "^-?\\d+\\.\\d{2}$", "description": "Somme des montants du fichier, doublons compris. Texte, pour éviter les arrondis"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Empreinte du fichier envoyé, compression comprise"},
+    "connecteur": {"type": "string", "minLength": 1}
+  }
+}

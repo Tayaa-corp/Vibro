@@ -1,0 +1,33 @@
+# Registre des sources, version POC. Une entrée par magasin.
+# `cle_publique` est générée dans le magasin : les tests la remplissent à l'exécution.
+magasins:
+  - code_national: "1144"
+    nom: Bel-Air
+    code_editeur: MAG_BELAIR
+    caisse: alphacaisse
+    voie: 1
+    etat: actif
+  - code_national: "1139"
+    nom: Les Portes
+    code_editeur: "0042"
+    caisse: betapos
+    voie: 1
+    etat: actif
+  - code_national: "1154"
+    nom: Centre-Ville
+    code_editeur: CTV
+    caisse: gammasoft
+    voie: 1
+    etat: actif
+  - code_national: "1217"        # ALPHACAISSE 5.4, version non maintenue : pas de connecteur
+    nom: Grand Large
+    code_editeur: GL-07
+    caisse: alphacaisse-5.4
+    voie: 2
+    etat: actif
+  - code_national: "1136"        # éditeur local
+    nom: Le Marché
+    code_editeur: marche
+    caisse: locale
+    voie: 2
+    etat: actif
